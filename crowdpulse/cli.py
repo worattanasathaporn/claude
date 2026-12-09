@@ -5,7 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from . import config, report, sources
-from .aggregate import aggregate, prepare
+from .aggregate import aggregate, label_with_lexicon, prepare
+from .labeler import ClaudeLabeler, LabelerUnavailable, make_client
 
 
 def collect(assets, hours, skip=()):
@@ -36,6 +37,10 @@ def main(argv=None):
     p.add_argument("--html", metavar="PATH", help="บันทึกรายงาน HTML")
     p.add_argument("--history", metavar="PATH", default="data/history.csv", help="ไฟล์ CSV สะสมผลแต่ละรอบ")
     p.add_argument("--no-history", action="store_true")
+    p.add_argument("--labeler", choices=("auto", "claude", "lexicon"), default="auto",
+                   help="วิธีติดป้ายพาดหัวข่าว: claude = Claude API, lexicon = คลังคำ, "
+                        "auto = ใช้ Claude ถ้าพร้อม ไม่พร้อมจึงใช้คลังคำ (ค่าเริ่มต้น)")
+    p.add_argument("--label-cache", metavar="PATH", default="data/label_cache.json", help="ไฟล์แคชป้ายจาก Claude")
     p.add_argument("--no-gdelt", action="store_true", help="ข้าม GDELT (ช้า เพราะจำกัด 1 คำขอ/5 วินาที)")
     args = p.parse_args(argv)
 
@@ -49,7 +54,31 @@ def main(argv=None):
 
     now = datetime.now(timezone.utc)
     raw, statuses = collect(assets, args.hours, skip=("gdelt",) if args.no_gdelt else ())
-    results = [aggregate(a, prepare(a, raw[a.key], args.hours, now), threshold) for a in assets]
+    prepared = {a.key: prepare(a, raw[a.key], args.hours, now) for a in assets}
+
+    labeling = {"mode": "lexicon", "model": None, "notice": None, "errors": [], "lexicon": 0}
+    if args.labeler != "lexicon":
+        try:
+            claude = ClaudeLabeler(make_client(), args.label_cache)
+        except LabelerUnavailable as e:
+            if args.labeler == "claude":
+                print(f"ใช้ Claude API ไม่ได้: {e}", file=sys.stderr)
+                return 2
+            labeling["notice"] = f"ใช้ Claude API ไม่ได้ จึงติดป้ายข่าวด้วยคลังคำแทน: {e}"
+        else:
+            for a in assets:
+                claude.label(a, [i for i in prepared[a.key] if i.channel == "news" and i.label is None])
+            claude.save_cache()
+            labeling.update(mode="claude", model=config.CLAUDE_MODEL, errors=claude.errors, **claude.stats)
+            if args.labeler == "claude" and not (claude.stats["labeled"] or claude.stats["cached"]) and claude.errors:
+                print(f"ใช้ Claude API ไม่ได้: {'; '.join(claude.errors)}", file=sys.stderr)
+                return 2
+    # whatever is still unlabelled (social posts without a declared view, failed batches) uses the lexicon
+    for a in assets:
+        news_left = sum(1 for i in prepared[a.key] if i.channel == "news" and i.label is None)
+        label_with_lexicon(a, prepared[a.key])
+        labeling["lexicon"] += news_left
+    results = [aggregate(a, prepared[a.key], threshold) for a in assets]
 
     fear_greed = None
     if any(a.fear_greed for a in assets):
@@ -58,18 +87,18 @@ def main(argv=None):
         except Exception as e:
             statuses.append({"asset": "crypto", "source": "fear_greed", "items": 0, "error": str(e)[:200]})
 
-    print(report.render_text(results, statuses, fear_greed, args.hours, threshold))
+    print(report.render_text(results, statuses, fear_greed, args.hours, threshold, labeling))
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
-            json.dump(report.to_dict(results, statuses, fear_greed, now, args.hours, threshold), f, ensure_ascii=False, indent=2)
+            json.dump(report.to_dict(results, statuses, fear_greed, now, args.hours, threshold, labeling), f, ensure_ascii=False, indent=2)
     if args.html:
         with open(args.html, "w", encoding="utf-8") as f:
-            f.write(report.render_html(results, statuses, fear_greed, now, args.hours, threshold))
+            f.write(report.render_html(results, statuses, fear_greed, now, args.hours, threshold, labeling))
     # exit 1 when nothing at all could be fetched, so cron/CI notices
     if not any(s["items"] for s in statuses):
         return 1
     if not args.no_history:
-        report.append_history(args.history, results, now)
+        report.append_history(args.history, results, now, labeling)
     return 0
 
 

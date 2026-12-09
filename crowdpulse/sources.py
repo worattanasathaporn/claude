@@ -24,6 +24,7 @@ class Item:
     published: datetime | None = None
     label: str | None = None     # sentiment declared by the author, if any
     author: str = ""
+    labeled_by: str = ""         # "author" | "claude" | "lexicon"
     weight: float = 1.0
 
 

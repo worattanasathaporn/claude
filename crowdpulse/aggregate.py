@@ -52,7 +52,7 @@ def _is_trusted(outlet):
 
 
 def prepare(asset, items, hours, now=None):
-    """Filter to the time window and to relevant items, deduplicate, and label each item."""
+    """Filter to the time window and to relevant items and deduplicate. Does not label."""
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=hours)
     keywords = re.compile(asset.keywords, re.I)
@@ -71,10 +71,18 @@ def prepare(asset, items, hours, now=None):
         if not key or key in seen:
             continue
         seen.add(key)
-        if item.label is None:
-            item.label = score(item.text, asset.lexicon)[0]
+        if item.label is not None and not item.labeled_by:
+            item.labeled_by = "author"
         out.append(item)
     return out
+
+
+def label_with_lexicon(asset, items):
+    """Label every item that has no label yet. Returns how many it labelled."""
+    todo = [i for i in items if i.label is None]
+    for item in todo:
+        item.label, item.labeled_by = score(item.text, asset.lexicon)[0], "lexicon"
+    return len(todo)
 
 
 def aggregate(asset, items, threshold=0.8):

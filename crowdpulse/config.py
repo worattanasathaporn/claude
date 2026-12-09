@@ -82,3 +82,11 @@ STOCKTWITS_PAGES = 3         # 30 posts per page
 CHANNEL_WEIGHTS = {"news": 0.5, "social": 0.5}
 MIN_OPINIONS_PER_CHANNEL = 10   # a channel with fewer opinionated items is ignored
 MIN_OPINIONS_TOTAL = 30         # below this no consensus is ever declared
+
+# Claude API labelling of news headlines (see labeler.py).
+CLAUDE_MODEL = "claude-opus-5-5"
+CLAUDE_EFFORT = "low"            # classification needs little reasoning
+CLAUDE_FALLBACKS = True          # set False for models without server-side fallbacks (e.g. Haiku)
+CLAUDE_BATCH_SIZE = 40           # headlines per request
+CLAUDE_CONCURRENCY = 4
+LABEL_CACHE_DAYS = 7

@@ -5,3 +5,4 @@ data/
 report.html
 result.json
 .env
+.venv/

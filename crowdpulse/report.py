@@ -35,6 +35,21 @@ def _channel_line(result):
     return parts
 
 
+def labeling_lines(labeling):
+    """Say plainly how the news headlines were labelled in this run."""
+    if labeling["mode"] != "claude":
+        lines = [f"การติดป้ายข่าว: คลังคำ ({labeling['lexicon']} พาดหัว)"]
+        if labeling["notice"]:
+            lines.append("⚠ " + labeling["notice"])
+        return lines
+    lines = [f"การติดป้ายข่าว: Claude API ({labeling['model']}) — ใหม่ {labeling['labeled']} · "
+             f"จากแคช {labeling['cached']} · tokens เข้า {labeling['input_tokens']:,} / ออก {labeling['output_tokens']:,}"]
+    if labeling["lexicon"]:
+        lines.append(f"⚠ {labeling['lexicon']} พาดหัวที่ Claude ติดป้ายไม่สำเร็จ ใช้คลังคำแทน")
+    lines += [f"  ✗ {e}" for e in labeling["errors"]]
+    return lines
+
+
 def headline(result):
     if result.bull_share is None:
         return VERDICT_TH[INSUFFICIENT]
@@ -45,7 +60,7 @@ def headline(result):
     return text
 
 
-def render_text(results, statuses, fear_greed, hours, threshold, show=3):
+def render_text(results, statuses, fear_greed, hours, threshold, labeling, show=3):
     lines = [f"CrowdPulse — คนส่วนใหญ่คิดอย่างไร (ย้อนหลัง {hours:g} ชม. · เกณฑ์ฉันทามติ {_pct(threshold)})", ""]
     for r in results:
         lines.append(f"■ {r.asset.name}: {headline(r)}")
@@ -61,15 +76,17 @@ def render_text(results, statuses, fear_greed, hours, threshold, show=3):
     lines.append(f"แหล่งข้อมูล: สำเร็จ {len(statuses) - len(failed)}/{len(statuses)}")
     for s in failed:
         lines.append(f"  ✗ {s['asset']}/{s['source']}: {s['error']}")
+    lines += labeling_lines(labeling)
     lines += ["", DISCLAIMER]
     return "\n".join(lines)
 
 
-def to_dict(results, statuses, fear_greed, generated_at, hours, threshold):
+def to_dict(results, statuses, fear_greed, generated_at, hours, threshold, labeling):
     return {
         "generated_at": generated_at.isoformat(timespec="seconds"),
         "window_hours": hours,
         "threshold": threshold,
+        "news_labeling": labeling,
         "crypto_fear_greed": {"value": fear_greed[0], "label": fear_greed[1]} if fear_greed else None,
         "assets": [{
             "key": r.asset.key,
@@ -84,14 +101,14 @@ def to_dict(results, statuses, fear_greed, generated_at, hours, threshold):
             "channels": {name: {"bullish": c.bullish, "bearish": c.bearish, "neutral": c.neutral,
                                 "bull_share": c.bull_share} for name, c in r.channels.items()},
             "items": [{"channel": i.channel, "source": i.source, "outlet": i.outlet, "label": i.label,
-                       "text": i.text, "url": i.url,
+                       "labeled_by": i.labeled_by, "text": i.text, "url": i.url,
                        "published": i.published.isoformat() if i.published else None} for i in r.items],
         } for r in results],
         "sources": statuses,
     }
 
 
-def append_history(path, results, generated_at):
+def append_history(path, results, generated_at, labeling):
     """One row per asset per run, so the trend can be charted later."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     new = not os.path.exists(path)
@@ -99,14 +116,14 @@ def append_history(path, results, generated_at):
         w = csv.writer(f)
         if new:
             w.writerow(["generated_at", "asset", "verdict", "direction", "bull_share", "opinions",
-                        "news_bull_share", "news_opinions", "social_bull_share", "social_opinions"])
+                        "news_bull_share", "news_opinions", "social_bull_share", "social_opinions", "news_labeler"])
         for r in results:
             row = [generated_at.isoformat(timespec="seconds"), r.asset.key, r.verdict, r.direction,
                    "" if r.bull_share is None else f"{r.bull_share:.4f}", r.opinions]
             for name in ("news", "social"):
                 ch = r.channels.get(name)
                 row += ["" if not ch or ch.bull_share is None else f"{ch.bull_share:.4f}", ch.opinions if ch else 0]
-            w.writerow(row)
+            w.writerow(row + [labeling["model"] or "lexicon"])
 
 
 _CSS = """
@@ -132,7 +149,7 @@ def _bar(bull, bear, neutral):
             f'<i class="r" style="width:{bear / total * 100:.1f}%"></i></div>')
 
 
-def render_html(results, statuses, fear_greed, generated_at, hours, threshold, show=4):
+def render_html(results, statuses, fear_greed, generated_at, hours, threshold, labeling, show=4):
     e = html.escape
     out = ['<!doctype html><html lang="th"><head><meta charset="utf-8">',
            '<meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -177,5 +194,6 @@ def render_html(results, statuses, fear_greed, generated_at, hours, threshold, s
     failed = [s for s in statuses if s["error"]]
     out.append(f'<p class="note">แหล่งข้อมูลสำเร็จ {len(statuses) - len(failed)}/{len(statuses)}'
                + "".join(f"<br>✗ {e(s['asset'])}/{e(s['source'])}: {e(s['error'])}" for s in failed) + "</p>")
+    out.append('<p class="note">' + "<br>".join(e(line) for line in labeling_lines(labeling)) + "</p>")
     out.append(f'<p class="note">{DISCLAIMER}</p></main></body></html>')
     return "\n".join(out)

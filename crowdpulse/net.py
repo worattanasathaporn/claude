@@ -11,8 +11,8 @@ USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.3
 # Certificates and hostnames are still verified. Only the RFC 5280 strictness check that
 # Python 3.13 turned on by default is relaxed, because corporate TLS-inspection proxies
 # commonly present a CA certificate that fails it.
-_SSL = ssl.create_default_context()
-_SSL.verify_flags &= ~ssl.VERIFY_X509_STRICT
+SSL_CONTEXT = ssl.create_default_context()
+SSL_CONTEXT.verify_flags &= ~ssl.VERIFY_X509_STRICT
 
 
 def get(url, timeout=20, retries=2):
@@ -20,7 +20,7 @@ def get(url, timeout=20, retries=2):
     for attempt in range(retries + 1):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=timeout, context=_SSL) as resp:
+            with urllib.request.urlopen(req, timeout=timeout, context=SSL_CONTEXT) as resp:
                 return resp.read()
         except urllib.error.HTTPError as e:
             last = e
